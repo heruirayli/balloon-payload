@@ -2,6 +2,9 @@
 sd-readout.txt
 sd-export/
 
+# Saved test runs, they contain GPS positions
+data/
+
 # GPS map from map-gps.ps1, it shows where the payload is
 gps-map.html
 
