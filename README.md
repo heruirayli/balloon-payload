@@ -1,5 +1,7 @@
 # Balloon Payload
 
+**[Payload Tracer demo](https://heruirayli.github.io/balloon-payload/)**: open it and click **Simulated flight**, or open your own `flight.csv`. Files stay in your browser and are never uploaded.
+
 High-altitude balloon payload on a Raspberry Pi Pico 2 W. Logs position, pressure, temperature and orientation to SD every 4 s; sends a position report over Iridium (RockBLOCK) every 60 s.
 
 ## Hardware
@@ -126,7 +128,7 @@ npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:5173, then **Open CSV** (or drop a file) from `sd-export/`. Each power-on is a separate run; the one with the most GPS fixes opens first. **Simulated flight** loads a made-up launch for trying it out.
+Open http://127.0.0.1:5173 (or the [hosted demo](https://heruirayli.github.io/balloon-payload/)), then **Open CSV** (or drop a file) from `sd-export/`. Each power-on is a separate run; the one with the most GPS fixes opens first. **Simulated flight** loads a made-up launch for trying it out.
 
 - **Playback:** Play / Pause (or Space), drag the slider or the altitude profile, 1×–300× speed.
 - **Synced views:** the map and the 2.5D view always face the same way and show the ground at the same scale. Rotate either one (drag the 2.5D view, right-drag or Ctrl-drag the map) or zoom either one (scroll, or the map's + / −) and the other follows. The map's compass resets both to north. When a run opens, both zoom out far enough for the whole path to fit in each.
@@ -134,6 +136,7 @@ Open http://127.0.0.1:5173, then **Open CSV** (or drop a file) from `sd-export/`
 - **Performance:** the 2.5D view only redraws when something changes, playback redraws at most about 30 times a second, and the map and 3D code load only once a file is opened.
 - Height comes from the pressure sensor when most fixes have it, otherwise GPS. One-off bad readings are left out.
 - Map tiles load from OpenStreetMap.
+- **Hosting:** every push to `master` that changes `viewer/` rebuilds the demo through `.github/workflows/pages.yml`. GitHub Pages must be set to deploy from GitHub Actions (Settings → Pages → Source).
 
 ## Known Issues
 
