@@ -30,7 +30,9 @@ balloon-payload/
 │       └── sd-dump.ino      Sends SD files over USB
 ├── scripts/
 │   ├── read-sd.ps1          Saves the SD card to sd-readout.txt through the Pico
+│   ├── export-sd.ps1        Splits sd-readout.txt into the card's files in sd-export/
 │   └── map-gps.ps1          Maps logged GPS fixes in gps-map.html
+├── viewer/                  React app: plays back a CSV on a map and in 2.5D
 ├── STYLE.md                 Code style rules
 └── README.md
 ```
@@ -105,14 +107,31 @@ No card reader needed:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/read-sd.ps1
    ```
-   Finds the Pico's port and saves every file to `sd-readout.txt`.
+   Finds the Pico's port, saves every file to `sd-readout.txt`, then splits it into `sd-export/` (`flight.csv`, `bench.csv`, `bno_cal.txt`) and checks each file's size against the card.
 3. To map bench-test GPS fixes:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/map-gps.ps1
    ```
    Open `gps-map.html` (tiles from OpenStreetMap).
 
-Both output files contain location data and are git-ignored.
+All three outputs contain location data and are git-ignored.
+
+## Viewer
+
+A React + TypeScript app that plays back `flight.csv` or `bench.csv`: the path on a map, the climb and drift in a 2.5D view with the board's orientation, an altitude profile, and the flight measurements at the playback time (altitude, height above launch, vertical speed, pressure, temperature, position, heading, roll and pitch).
+
+```powershell
+cd viewer
+npm install
+npm run dev
+```
+
+Open http://127.0.0.1:5173, then **Open CSV** (or drop a file) from `sd-export/`. Each power-on is a separate run; the one with the most GPS fixes opens first. **Simulated flight** loads a made-up launch for trying it out.
+
+- **Playback:** Play / Pause (or Space), drag the slider or the altitude profile, 1×–300× speed.
+- **2.5D view:** drag to rotate, scroll to zoom. **Height ×** exaggerates the climb, chosen automatically.
+- Height comes from the pressure sensor when most fixes have it, otherwise GPS. One-off bad readings are left out.
+- Map tiles load from OpenStreetMap.
 
 ## Known Issues
 
@@ -123,6 +142,8 @@ Both output files contain location data and are git-ignored.
 | `T` is UTC −7 (Pacific daylight) | An hour ahead in winter (UTC −8) |
 | GPS fix drops indoors | Expected; test outdoors |
 | Pressure altitude uses 1013.25 hPa | Set local sea-level pressure on launch day |
+| Pressure altitude reads low above 11 km | The sensor libraries' formula only fits the lower atmosphere |
+| BMP390's first reading after start-up is bogus (about 1574 m, 83.8 kPa) | Logged as is; the viewer hides it |
 
 ## Contributing
 

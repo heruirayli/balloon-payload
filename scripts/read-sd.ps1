@@ -1,4 +1,4 @@
-# Reads the SD card through the Pico over USB and saves it to sd-readout.txt in the repo folder
+# Reads the SD card through the Pico over USB, saves it to sd-readout.txt and splits it into sd-export/
 # The Pico must be running tools/sd-dump/sd-dump.ino
 # Run from the repo folder: powershell -ExecutionPolicy Bypass -File scripts/read-sd.ps1 [-Port COM3]
 
@@ -12,7 +12,8 @@ $OPEN_TRIES = 40 # Attempts to open the port
 $OPEN_RETRY_MS = 250
 $READY_WAIT_S = 10 # Time to wait for the Pico to say it's ready
 $READOUT_TIMEOUT_S = 300 # Longest a readout may take
-$POLL_MS = 100
+$POLL_MS = 5 # Read often so Windows' serial buffer never overflows
+$READ_BUFFER_BYTES = 4194304 # 4 MB serial buffer, a small one drops USB packets
 
 $DUMP_COMMAND = "D"
 $READY_TEXT = "# Send D to read out the SD card"
@@ -38,6 +39,7 @@ Write-Host "Using $Port"
 $serial = New-Object System.IO.Ports.SerialPort $Port, $USB_BAUD
 $serial.DtrEnable = $true
 $serial.RtsEnable = $true
+$serial.ReadBufferSize = $READ_BUFFER_BYTES
 $opened = $false
 for ($i = 0; $i -lt $OPEN_TRIES; $i++) {
   try {
@@ -68,16 +70,24 @@ try {
 
   # Ask for the readout and collect it
   $serial.Write($DUMP_COMMAND)
-  $received = ""
+  $builder = New-Object System.Text.StringBuilder
   $deadline = (Get-Date).AddSeconds($READOUT_TIMEOUT_S)
-  while (-not $received.Contains($END_TEXT)) {
+  $tailLength = $END_TEXT.Length * 2 # Enough of the end to spot the end marker
+  while ($true) {
+    [void]$builder.Append($serial.ReadExisting())
+
+    # Stop once the end marker has arrived
+    $tailStart = [math]::Max(0, $builder.Length - $tailLength)
+    if ($builder.ToString($tailStart, $builder.Length - $tailStart).Contains($END_TEXT)) {
+      break
+    }
     if ((Get-Date) -gt $deadline) {
       Write-Error "Readout didn't finish within $READOUT_TIMEOUT_S s"
       exit 1
     }
-    $received += $serial.ReadExisting()
     Start-Sleep -Milliseconds $POLL_MS
   }
+  $received = $builder.ToString()
 } finally {
   $serial.Close()
 }
@@ -91,3 +101,6 @@ $readout = $received.Substring($start, $end - $start)
 $header = "# SD card read through the Pico on " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + "`r`n"
 [IO.File]::WriteAllText($OUTPUT_FILE, $header + $readout + "`r`n")
 Write-Host "Saved to $OUTPUT_FILE"
+
+# Split it into the card's files in sd-export/, checking each file's size
+& (Join-Path $PSScriptRoot "export-sd.ps1")

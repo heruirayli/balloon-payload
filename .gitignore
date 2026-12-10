@@ -1,5 +1,11 @@
-# SD card readout from read-sd.ps1
+# SD card readout from read-sd.ps1, and its files split out by export-sd.ps1
 sd-readout.txt
+sd-export/
 
 # GPS map from map-gps.ps1, it shows where the payload is
 gps-map.html
+
+# Viewer app packages and build output
+viewer/node_modules/
+viewer/dist/
+viewer/*.tsbuildinfo
