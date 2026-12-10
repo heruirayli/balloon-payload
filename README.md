@@ -32,7 +32,7 @@ balloon-payload/
 │   ├── read-sd.ps1          Saves the SD card to sd-readout.txt through the Pico
 │   ├── export-sd.ps1        Splits sd-readout.txt into the card's files in sd-export/
 │   └── map-gps.ps1          Maps logged GPS fixes in gps-map.html
-├── viewer/                  React app: plays back a CSV on a map and in 2.5D
+├── viewer/                  Payload Tracer: plays back a CSV on a map and in 2.5D
 ├── STYLE.md                 Code style rules
 └── README.md
 ```
@@ -116,9 +116,9 @@ No card reader needed:
 
 All three outputs contain location data and are git-ignored.
 
-## Viewer
+## Payload Tracer
 
-A React + TypeScript app that plays back `flight.csv` or `bench.csv`: the path on a map, the climb and drift in a 2.5D view with the board's orientation, an altitude profile, and the flight measurements at the playback time (altitude, height above launch, vertical speed, pressure, temperature, position, heading, roll and pitch).
+A React + TypeScript app in `viewer/` that plays back `flight.csv` or `bench.csv`: the path on a map, the climb and drift in a 2.5D view with the board's orientation, an altitude profile, and the flight measurements at the playback time (altitude, height above launch, vertical speed, pressure, temperature, position, heading, roll and pitch) in sections that fold away.
 
 ```powershell
 cd viewer
@@ -129,7 +129,9 @@ npm run dev
 Open http://127.0.0.1:5173, then **Open CSV** (or drop a file) from `sd-export/`. Each power-on is a separate run; the one with the most GPS fixes opens first. **Simulated flight** loads a made-up launch for trying it out.
 
 - **Playback:** Play / Pause (or Space), drag the slider or the altitude profile, 1×–300× speed.
-- **2.5D view:** drag to rotate, scroll to zoom. **Height ×** exaggerates the climb, chosen automatically.
+- **Synced views:** the map and the 2.5D view always face the same way and show the ground at the same scale. Rotate either one (drag the 2.5D view, right-drag or Ctrl-drag the map) or zoom either one (scroll, or the map's + / −) and the other follows. The map's compass resets both to north. When a run opens, both zoom out far enough for the whole path to fit in each.
+- **2.5D view:** **Height ×** exaggerates the climb, chosen automatically.
+- **Performance:** the 2.5D view only redraws when something changes, playback redraws at most about 30 times a second, and the map and 3D code load only once a file is opened.
 - Height comes from the pressure sensor when most fixes have it, otherwise GPS. One-off bad readings are left out.
 - Map tiles load from OpenStreetMap.
 
@@ -143,7 +145,7 @@ Open http://127.0.0.1:5173, then **Open CSV** (or drop a file) from `sd-export/`
 | GPS fix drops indoors | Expected; test outdoors |
 | Pressure altitude uses 1013.25 hPa | Set local sea-level pressure on launch day |
 | Pressure altitude reads low above 11 km | The sensor libraries' formula only fits the lower atmosphere |
-| BMP390's first reading after start-up is bogus (about 1574 m, 83.8 kPa) | Logged as is; the viewer hides it |
+| BMP390's first reading after start-up is bogus (about 1574 m, 83.8 kPa) | Logged as is; Payload Tracer hides it |
 
 ## Contributing
 

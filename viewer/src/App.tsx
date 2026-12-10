@@ -1,27 +1,34 @@
-import { useEffect, useMemo, useState } from "react";
-import { DEFAULT_SPEED, MS_PER_S } from "./constants";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_SPEED, MS_PER_S, PLAYBACK_FRAME_MS } from "./constants";
+import { normalizeBearing } from "./sync";
 import { defaultSession, parseCsv } from "./data/parse";
 import { altitudeSeries, ascentRate, buildTrack, cleanSession, indexAt, pointAt } from "./data/track";
 import { makeDemoCsv } from "./data/demo";
 import type { Session } from "./data/types";
 import { formatDuration } from "./format";
-import { MapView } from "./components/MapView";
-import { Scene3D } from "./components/Scene3D";
 import { Profile } from "./components/Profile";
 import { Playback } from "./components/Playback";
 import { Readout } from "./components/Readout";
+import { LoadGuard } from "./components/LoadGuard";
 
-const DEMO_NAME = "Simulated flight (made up, not real data)";
+// The map and 3D libraries are large, so they load only once a file is opened
+const MapView = lazy(() => import("./components/MapView").then((m) => ({ default: m.MapView })));
+const Scene3D = lazy(() => import("./components/Scene3D").then((m) => ({ default: m.Scene3D })));
+
+const DEMO_NAME = "Simulated flight (not real data)";
 
 export default function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [selected, setSelected] = useState(0);
   const [source, setSource] = useState("");
   const [error, setError] = useState("");
-  const [time, setTime] = useState(0);
+  const [time, setTimeState] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(DEFAULT_SPEED);
+  const [bearing, setBearingState] = useState(0); // Shared by the map and the 2.5D view
+  const [scale, setScaleState] = useState<number | null>(null); // Shared metres per pixel, null until both views fit
   const [dragging, setDragging] = useState(false);
+  const timeRef = useRef(0); // Exact playback time, the screen catches up about 30 times a second
 
   const raw = sessions[selected] ?? null;
   const session = useMemo(() => (raw ? cleanSession(raw) : null), [raw]);
@@ -29,32 +36,45 @@ export default function App() {
   const series = useMemo(() => (session && track ? altitudeSeries(session, track.heightSource) : []), [session, track]);
   const duration = session ? session.samples[session.samples.length - 1].t : 0;
 
-  // Advance the playback time every frame while playing
+  const setTime = useCallback((t: number) => {
+    timeRef.current = t;
+    setTimeState(t);
+  }, []);
+  const setBearing = useCallback((b: number) => setBearingState(normalizeBearing(b)), []);
+
+  // Zoom shared by both views. When a run opens, each view says how far out it needs to be
+  // to show the whole path, and both use the further one
+  const setScale = useCallback((mpp: number, fitting: boolean) => {
+    setScaleState((current) => (fitting && current !== null ? Math.max(current, mpp) : mpp));
+  }, []);
+
+  // Advance the playback time, redrawing at most about 30 times a second
   useEffect(() => {
     if (!playing) {
       return;
     }
     let frame = 0;
     let last = performance.now();
+    let lastDrawn = last;
     const step = (now: number) => {
-      const elapsed = ((now - last) / MS_PER_S) * speed;
+      timeRef.current = Math.min(duration, timeRef.current + ((now - last) / MS_PER_S) * speed);
       last = now;
-      setTime((t) => Math.min(duration, t + elapsed));
+      if (now - lastDrawn >= PLAYBACK_FRAME_MS || timeRef.current >= duration) {
+        lastDrawn = now;
+        setTimeState(timeRef.current);
+      }
+      if (timeRef.current >= duration) {
+        setPlaying(false);
+        return;
+      }
       frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
   }, [playing, speed, duration]);
 
-  // Stop at the end of the run
-  useEffect(() => {
-    if (playing && time >= duration) {
-      setPlaying(false);
-    }
-  }, [playing, time, duration]);
-
   const toggle = () => {
-    if (!playing && time >= duration) {
+    if (!playing && timeRef.current >= duration) {
       setTime(0);
     }
     setPlaying((p) => !p);
@@ -86,6 +106,7 @@ export default function App() {
     setSource(name);
     setTime(0);
     setPlaying(false);
+    setScaleState(null);
   };
 
   const openFile = (file: File | undefined) => {
@@ -98,6 +119,7 @@ export default function App() {
     setSelected(index);
     setTime(0);
     setPlaying(false);
+    setScaleState(null);
   };
 
   // Values at the playback time
@@ -123,7 +145,7 @@ export default function App() {
       }}
     >
       <header>
-        <strong>Payload Viewer</strong>
+        <strong>Payload Tracer</strong>
         {source && <span className="muted">{source}</span>}
         {sessions.length > 1 && (
           <select value={selected} onChange={(e) => pickRun(Number(e.target.value))} aria-label="Run">
@@ -154,10 +176,33 @@ export default function App() {
       ) : (
         <main>
           <section className="map">
-            <MapView track={track} time={time} />
+            <LoadGuard>
+              <Suspense fallback={null}>
+                <MapView
+                  track={track}
+                  time={time}
+                  bearing={bearing}
+                  onBearing={setBearing}
+                  scale={scale}
+                  onScale={setScale}
+                />
+              </Suspense>
+            </LoadGuard>
           </section>
           <section className="scene">
-            <Scene3D track={track} time={time} sample={sample} />
+            <LoadGuard>
+              <Suspense fallback={null}>
+                <Scene3D
+                  track={track}
+                  time={time}
+                  sample={sample}
+                  bearing={bearing}
+                  onBearing={setBearing}
+                  scale={scale}
+                  onScale={setScale}
+                />
+              </Suspense>
+            </LoadGuard>
           </section>
           <aside>
             <Readout time={time} sample={sample} position={position} altitude={altitude} rate={rate} />
