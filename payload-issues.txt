@@ -1,0 +1,147 @@
+BALLOON PAYLOAD ISSUES
+======================
+Found in a code review on Dec 11, 2026. To fix on Jan 3, 2027.
+Covers the flight code, the tools/ sketches and the scripts/. Payload Tracer (viewer/) was fixed separately.
+None of this was compiled or run on hardware: arduino-cli isn't installed, so it all comes from reading the code.
+Line numbers are from commit 2cf7616.
+
+Severity: HIGH = could lose data or break the flight, MEDIUM = wrong output or a bench problem, LOW = minor.
+
+STATUS (Dec 11, 2026)
+  [x] = fixed in balloon-payload-fixed/balloon-payload-fixed.ino, a copy of the flight code.
+        It compiles for the Pico 2 W (arduino-pico 6.5.0) with no warnings from the sketch,
+        but has NOT been run on hardware yet. balloon-payload.ino itself is unchanged.
+  [ ] = still open. Issues 6, 7, 11, 12 and 13 are in the scripts and tools, not the flight code.
+
+TEST ON THE PCB (balloon-payload-fixed)
+  [ ] Rows appear in flight.csv every 4 s, with a blank line and a header at each power-on
+  [ ] boot.txt gets one line per power-on saying which parts started and the balloon mode result
+  [ ] Pull the SD card while running, put it back: "SD write failed", then "SD back" within ~30 s, rows continue
+  [ ] Boot with no SD card, insert it later: logging starts within ~30 s
+  [ ] RockBLOCK frames are "T,LAT,LON,h,hi,he,Ti,Te,Q" and 50 bytes or under (no "over one credit" message)
+  [ ] Only the column list goes out at boot; the first frame follows about 60 s later
+  [ ] RB_status shows 1 in the row after a successful send, -1 after a failed one, 0 otherwise
+  [ ] With no external BMP, P_bmpe logs -1 (not -0.00)
+  [ ] GPS keeps a steady fix and position updates every row (GPS buffer is now drained between sensor reads)
+  [ ] Briefly cut the BNO055's power: within ~60 s "BNO left fusion mode, restarting it", readings come back
+
+NOTE: the frame format changed. Pressure (Pi, Pe) is no longer sent: it follows exactly from hi and he with
+the barometric formula, and dropping it keeps every frame within one credit. Temperatures are whole degrees.
+Update whatever decodes the RockBLOCK messages, and the README's "column list" line, if this copy replaces
+the flight code.
+
+
+HIGH
+----
+
+[x] 1. Log rows and Iridium frames are read from freed memory
+    Where: balloon-payload.ino:86 (constructRB) and :121 (constructSD). Used at :313, :344 and :473
+    What:  Both functions return output.c_str() from a local String, which is freed when the function
+           returns. It works by luck today. During a RockBLOCK send, ISBDCallback() keeps logging, and the
+           new SD row can reuse that memory. The frame or row then comes out garbled or cut short.
+    Fix:   Return a String by value, or build into a static char buffer with snprintf.
+
+[x] 2. The SD card is tried only once, and write failures are ignored
+    Where: balloon-payload.ino:368-376 (setup), :313 (writeSD)
+    What:  If the card isn't ready at power-on (cold, loose contact), nothing is logged for the whole
+           flight. A glitch mid-flight makes every later file.write() fail silently.
+    Fix:   Port bench-test's startSD() retry (tools/bench-test/bench-test.ino:439) and its short-write
+           check (around :462), and retry mounting from sensorLoop().
+
+
+MEDIUM
+------
+
+[x] 3. Each Iridium frame costs 2 credits instead of 1
+    Where: balloon-payload.ino:73-86 (constructRB)
+    What:  RockBLOCK charges one credit per 50 bytes. A typical ground frame
+           "1234,37.1234,-122.1234,50,48,47,20.5,20,101.3,101,5" is 51 bytes, and about 58 at altitude.
+           A 3-hour flight at one frame a minute uses about 360 credits instead of 180.
+    Fix:   Keep frames at 50 bytes or under: drop "he" (close to "hi") or "Pe", or use fewer decimals.
+
+[x] 4. External pressure in the frame has no decimals
+    Where: balloon-payload.ino:84 (String(BMPe_P_Pa/1000, 0)), also :82 (BMPe temperature, 0 decimals)
+    What:  Above about 20 km the external pressure reads 5, then 1, then 0 kPa, which is useless.
+    Fix:   Send it as whole hPa or Pa, or drop it (see issue 3).
+
+[x] 5. RB_status never logs 1
+    Where: balloon-payload.ino:325-333 (sendRBformat), :342-350 (sendRB), :104 (constructSD)
+    What:  attemptedSendFrame is set back to false straight after every send, so writeSD() logs "0" after
+           a successful send. The column only ever shows 0, or -1 while a send is in progress.
+    Fix:   Leave attemptedSendFrame true until writeSD() calls resetFrameSendStatus().
+           Also merge sendRBformat() and sendRB(): they differ only in the text sent (STYLE.md rule 16).
+
+[ ] 6. read-sd.ps1 will probably time out on long readouts
+    Where: scripts/read-sd.ps1:75-80, with tools/sd-dump/sd-dump.ino:103-107
+    What:  The script only looks for the end marker in the last 44 characters received. When a dump takes
+           3 s or more, sd-dump prints its "Send D" hint right after the end marker. That pushes the
+           marker out of the window, and the script waits until its 300 s timeout. A full flight.csv will
+           usually take longer than 3 s. Worked out from the code, not tried on the hardware.
+    Fix:   Search from (previous length - END_TEXT length) each poll, or search the whole buffer.
+           Also reset timer_hint at the end of sendSD().
+
+[ ] 7. A failed readout overwrites the last good copy
+    Where: scripts/read-sd.ps1:102, scripts/export-sd.ps1:18-22
+    What:  sd-readout.txt is overwritten even when the readout says "SD card not found". export-sd.ps1
+           empties sd-export/ before it checks that anything parsed.
+    Fix:   Save each readout to a timestamped file, and only clear sd-export/ once at least one file has
+           parsed.
+
+
+LOW
+---
+
+[x] 8. Two Iridium messages go out back to back at boot
+    Where: balloon-payload.ino:438 (startRB in setup) and :459 (timer_rb starts at -60 s)
+    What:  startRB() sends the column list, then loop() sends a frame straight away, usually with no GPS
+           fix (0,0 coordinates). One wasted credit (two, given issue 3) per power-on.
+    Fix:   Set timer_rb = millis() at the end of setup().
+
+[x] 9. A missing pressure reading is logged as -0.00, not -1
+    Where: balloon-payload.ino:57 (-1 sentinel), divided by 1000 at :83-84 and :101-102
+    What:  The -1 "no reading" value turns into -0.001, printed as "-0.00" on SD and "-0"/"-0.0" in the frame.
+    Fix:   Check for the sentinel before dividing, and give it a named #define (STYLE.md rule 7).
+
+[x] 10. After a power cut mid-row, the next header joins the partial row
+    Where: balloon-payload.ino:373
+    What:  The header is written without a newline before it. After a cut mid-write, it lands at the end of
+           the half-written row, so Payload Tracer doesn't see it as a new run and merges the two runs.
+    Fix:   Write "\n" before the header.
+
+[ ] 11. sd-dump can send a huge length when a read fails
+    Where: tools/sd-dump/sd-dump.ino:36-37
+    What:  entry.read() returns -1 on an error, and Serial.write(buffer, -1) turns it into a huge size_t.
+    Fix:   Stop the loop if count <= 0.
+
+[ ] 12. map-gps.ps1 writes broken coordinates on comma-decimal Windows
+    Where: scripts/map-gps.ps1:111, :115, :138-139, :144, :158, :166
+    What:  ToString("F6") follows the PC's region settings. On a German or French locale it writes
+           "36,75" and breaks the JavaScript arrays in gps-map.html.
+    Fix:   Pass [Globalization.CultureInfo]::InvariantCulture to each ToString.
+
+[ ] 13. bno-cal deletes the old calibration before writing the new one
+    Where: tools/bno-cal/bno-cal.ino:77-78
+    What:  If power drops or the open fails between the two lines, the saved calibration is gone.
+    Fix:   Write to a temporary file, then remove the old one and rename.
+
+
+CHECK ON THE BENCH (suspected, not confirmed)
+---------------------------------------------
+
+[x] A. GPS sentences may be dropped every 4 s
+    balloon-payload.ino:461 reads only one GPS byte per loop pass. During the 4 s sensor read (BMP390 at
+    16x oversampling, BNO055, SD flush) the serial buffer may overflow. bench-test drains it fully with
+    while (GPS.available()). Check for missing fixes or gaps in flight.csv.
+
+[x] B. A BNO055 brown-out mid-flight would log zeros
+    The chip restarts in config mode and the flight code never checks or restarts it.
+
+[ ] C. No watchdog
+    A library call that blocks without a timeout would stop logging for good. Low risk with arduino-pico's Wire.
+
+[ ] D. "GPS failed" may never print
+    balloon-payload.ino:380: GPS.begin() probably always returns true for this serial type.
+
+[x] E. The balloon-mode GPS reply only goes to USB
+    If the GPS doesn't confirm balloon mode at boot, nothing is written to SD and the command isn't retried.
+    Above 18 km without balloon mode the GPS stops giving fixes.
