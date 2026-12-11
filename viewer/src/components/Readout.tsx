@@ -8,18 +8,19 @@ interface Props {
   sample: Sample | null;
   position: TrackPoint | null;
   altitude: number | null;
+  height: number | null; // Above the start of the run
   rate: number | null;
 }
 
 // Flight measurements at the playback time, in sections that fold away
-export const Readout = memo(function Readout({ time, sample, position, altitude, rate }: Props) {
+export const Readout = memo(function Readout({ time, sample, position, altitude, height, rate }: Props) {
   const sections: [string, [string, string][]][] = [
     [
       "Flight",
       [
         ["Flight time", formatDuration(time)],
         ["Altitude", formatValue(altitude, DECIMALS_NONE, "m")],
-        ["Height above launch", formatValue(position?.height_m, DECIMALS_NONE, "m")],
+        ["Height above launch", formatValue(height, DECIMALS_NONE, "m")],
         ["Vertical speed", formatValue(rate, DECIMALS_ONE, "m/s")],
       ],
     ],

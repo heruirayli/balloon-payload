@@ -31,6 +31,12 @@ const COLUMNS = {
   clockBench: ["utc"],
 };
 
+// A data row and its place in the run, counting damaged rows
+interface Row {
+  fields: string[];
+  number: number;
+}
+
 // A number, or null for blanks and nan
 function toNumber(text: string | undefined): number | null {
   if (text === undefined) {
@@ -64,7 +70,7 @@ function flightClock(text: string): string {
 export function parseCsv(text: string): Session[] {
   const sessions: Session[] = [];
   let columns: string[] = [];
-  let rows: string[][] = [];
+  let rows: Row[] = [];
   let skipped = 0;
 
   // Close the current run and start collecting the next
@@ -93,18 +99,20 @@ export function parseCsv(text: string): Session[] {
     }
 
     // Rows damaged in the readout have the wrong number of columns
+    // They still count towards the row number, so the times after them stay right
     const fields = line.split(",");
+    const number = rows.length + skipped;
     if (fields.length !== columns.length) {
       skipped++;
       continue;
     }
-    rows.push(fields);
+    rows.push({ fields, number });
   }
   finish();
   return sessions;
 }
 
-function buildSession(columns: string[], rows: string[][], skipped: number): Session {
+function buildSession(columns: string[], rows: Row[], skipped: number): Session {
   const kind = columns[0] === "ms" ? "bench" : "flight";
 
   // Finds the first matching column for a value
@@ -114,12 +122,12 @@ function buildSession(columns: string[], rows: string[][], skipped: number): Ses
     number
   >;
 
-  const firstMs = kind === "bench" ? toNumber(rows[0][at.ms]) ?? 0 : 0;
-  const samples: Sample[] = rows.map((f, rowIndex) => {
+  const firstMs = kind === "bench" ? toNumber(rows[0].fields[at.ms]) ?? 0 : 0;
+  const samples: Sample[] = rows.map(({ fields: f, number }) => {
     const get = (index: number) => (index >= 0 ? toNumber(f[index]) : null);
 
     // Time since the run started
-    let t = rowIndex * FLIGHT_ROW_INTERVAL_S;
+    let t = number * FLIGHT_ROW_INTERVAL_S;
     if (kind === "bench") {
       t = ((get(at.ms) ?? firstMs) - firstMs) / MS_PER_S;
     }

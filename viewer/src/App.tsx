@@ -28,9 +28,12 @@ export default function App() {
   const [bearing, setBearingState] = useState(0); // Shared by the map and the 2.5D view
   const [scale, setScaleState] = useState<number | null>(null); // Shared metres per pixel, null until both views fit
   const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0); // Elements the dragged file is over, the page keeps its outline until 0
   const timeRef = useRef(0); // Exact playback time, the screen catches up about 30 times a second
 
   const raw = sessions[selected] ?? null;
+  const damaged = raw ? raw.skippedRows : 0;
+  const damagedNote = damaged > 0 ? " · " + damaged + (damaged === 1 ? " damaged row" : " damaged rows") + " left out" : "";
   const session = useMemo(() => (raw ? cleanSession(raw) : null), [raw]);
   const track = useMemo(() => (session ? buildTrack(session) : null), [session]);
   const series = useMemo(() => (session && track ? altitudeSeries(session, track.heightSource) : []), [session, track]);
@@ -83,7 +86,9 @@ export default function App() {
   // Space bar plays and pauses
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
+      // The timeline slider doesn't use Space, so it still plays and pauses after scrubbing
+      const typing =
+        (e.target instanceof HTMLInputElement && e.target.type !== "range") || e.target instanceof HTMLSelectElement;
       if (e.code === "Space" && session && !typing) {
         e.preventDefault();
         toggle();
@@ -125,43 +130,70 @@ export default function App() {
   // Values at the playback time
   const sampleIndex = session ? indexAt(session.samples, time) : -1;
   const sample = session && sampleIndex >= 0 ? session.samples[sampleIndex] : null;
-  const position = track ? pointAt(track.points, time) : null;
+  const firstFix_s = track && track.points.length > 0 ? track.points[0].t : null;
+  const position = track && firstFix_s !== null && time >= firstFix_s ? pointAt(track.points, time) : null; // None before the first fix
   const rate = ascentRate(series, time);
   const altitudeIndex = indexAt(series, time);
   const altitude = altitudeIndex >= 0 ? series[altitudeIndex].h : null;
+  const height = altitude !== null ? altitude - series[0].h : null; // Above the first reading, works without GPS
 
   return (
     <div
       className={"app" + (dragging ? " dragging" : "")}
-      onDragOver={(e) => {
-        e.preventDefault();
+      onDragEnter={() => {
+        dragDepth.current++;
         setDragging(true);
       }}
-      onDragLeave={() => setDragging(false)}
+      onDragOver={(e) => e.preventDefault()}
+      onDragLeave={() => {
+        // Moving onto a child element also fires dragleave, so only clear the outline
+        // once the file has left the whole page
+        dragDepth.current--;
+        if (dragDepth.current <= 0) {
+          dragDepth.current = 0;
+          setDragging(false);
+        }
+      }}
       onDrop={(e) => {
         e.preventDefault();
+        dragDepth.current = 0;
         setDragging(false);
         openFile(e.dataTransfer.files[0]);
       }}
     >
       <header>
-        <strong>Payload Tracer</strong>
-        {source && <span className="muted">{source}</span>}
-        {sessions.length > 1 && (
-          <select value={selected} onChange={(e) => pickRun(Number(e.target.value))} aria-label="Run">
-            {sessions.map((s, i) => (
-              <option key={i} value={i}>
-                Run {i + 1} ({formatDuration(s.samples[s.samples.length - 1].t)})
-              </option>
-            ))}
-          </select>
-        )}
-        <span className="spacer" />
-        <label className="button">
-          Open CSV
-          <input type="file" accept=".csv,text/csv" hidden onChange={(e) => openFile(e.target.files?.[0])} />
-        </label>
-        <button onClick={() => load(makeDemoCsv(), DEMO_NAME)}>Simulated flight</button>
+        <div className="title">
+          <strong>Payload Tracer</strong>
+          {source && (
+            <span className="muted" title={source + damagedNote}>
+              {source + damagedNote}
+            </span>
+          )}
+          {sessions.length > 1 && (
+            <select value={selected} onChange={(e) => pickRun(Number(e.target.value))} aria-label="Run">
+              {sessions.map((s, i) => (
+                <option key={i} value={i}>
+                  Run {i + 1} ({formatDuration(s.samples[s.samples.length - 1].t)})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        <div className="actions">
+          <label className="button">
+            Open CSV
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              hidden
+              onChange={(e) => {
+                openFile(e.target.files?.[0]);
+                e.target.value = ""; // So picking the same file again still opens it
+              }}
+            />
+          </label>
+          <button onClick={() => load(makeDemoCsv(), DEMO_NAME)}>Simulated flight</button>
+        </div>
       </header>
 
       {error && <div className="error">{error}</div>}
@@ -205,7 +237,7 @@ export default function App() {
             </LoadGuard>
           </section>
           <aside>
-            <Readout time={time} sample={sample} position={position} altitude={altitude} rate={rate} />
+            <Readout time={time} sample={sample} position={position} altitude={altitude} height={height} rate={rate} />
           </aside>
           <section className="timeline">
             <Profile series={series} duration={duration} time={time} onSeek={setTime} />

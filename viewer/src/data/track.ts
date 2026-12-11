@@ -62,8 +62,12 @@ function baseAltitude(altitudes: (number | null)[]): number {
 // Builds the travelled path from a run's GPS fixes
 export function buildTrack(session: Session): Track {
   const fixes = session.samples.filter((s) => s.lat !== null && s.lon !== null);
-  const withBaro = fixes.filter((s) => s.altBaro_m !== null).length;
-  const heightSource = fixes.length > 0 && withBaro / fixes.length >= MAJORITY ? "pressure" : "GPS";
+
+  // Pressure altitude if most fixes have one. Without fixes, every row counts, so a run
+  // with a working pressure sensor and no GPS still has an altitude
+  const judged = fixes.length > 0 ? fixes : session.samples;
+  const withBaro = judged.filter((s) => s.altBaro_m !== null).length;
+  const heightSource = judged.length > 0 && withBaro / judged.length >= MAJORITY ? "pressure" : "GPS";
 
   const points: TrackPoint[] = [];
   if (fixes.length === 0) {
